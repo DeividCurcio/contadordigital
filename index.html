@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Contador de Estoque por Código de Barras - Deivid</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f7fa;
+      margin: 0;
+      padding: 20px;
+      color: #333;
+    }
+    h1 {
+      text-align: center;
+      color: #2c3e50;
+    }
+    #scanner-area {
+      text-align: center;
+      margin: 20px 0;
+    }
+    #barcode-input {
+      font-size: 1.4em;
+      padding: 12px;
+      width: 300px;
+      text-align: center;
+      border: 2px solid #3498db;
+      border-radius: 8px;
+    }
+    #focus-hint {
+      color: #e74c3c;
+      font-weight: bold;
+      margin-top: 10px;
+    }
+    table {
+      width: 100%;
+      max-width: 800px;
+      margin: 30px auto;
+      border-collapse: collapse;
+      background: white;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    th, td {
+      padding: 12px;
+      text-align: left;
+      border-bottom: 1px solid #ddd;
+    }
+    th {
+      background: #3498db;
+      color: white;
+    }
+    tr:hover {
+      background: #f1faff;
+    }
+    #totals {
+      text-align: center;
+      font-size: 1.3em;
+      margin: 20px 0;
+      color: #27ae60;
+    }
+    .buttons {
+      text-align: center;
+      margin: 20px 0;
+    }
+    button {
+      padding: 12px 24px;
+      font-size: 1.1em;
+      margin: 0 10px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      color: white;
+    }
+    #clear-btn { background: #e74c3c; }
+    #export-btn { background: #27ae60; }
+    #status {
+      text-align: center;
+      font-size: 1.2em;
+      margin-top: 15px;
+      color: #8e44ad;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Contador de Produtos por Código de Barras / QR</h1>
+
+  <div id="scanner-area">
+    <input type="text" id="barcode-input" placeholder="Passe o produto aqui..." autofocus />
+    <div id="focus-hint">Clique na tela ou passe o primeiro código para focar automaticamente</div>
+  </div>
+
+  <div id="status">Aguardando leitura...</div>
+
+  <table id="inventory-table">
+    <thead>
+      <tr>
+        <th>Código de Barras</th>
+        <th>Quantidade</th>
+      </tr>
+    </thead>
+    <tbody id="table-body"></tbody>
+  </table>
+
+  <div id="totals">Total de itens contados: <span id="total-count">0</span></div>
+
+  <div class="buttons">
+    <button id="clear-btn">Limpar Tudo</button>
+    <button id="export-btn">Exportar CSV</button>
+  </div>
+
+  <script>
+    const input = document.getElementById('barcode-input');
+    const tableBody = document.getElementById('table-body');
+    const totalCountEl = document.getElementById('total-count');
+    const status = document.getElementById('status');
+
+    let inventory = JSON.parse(localStorage.getItem('inventory')) || {};
+    let totalCount = 0;
+
+    function updateTable() {
+      tableBody.innerHTML = '';
+      totalCount = 0;
+
+      Object.keys(inventory).forEach(code => {
+        const qty = inventory[code];
+        totalCount += qty;
+
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${code}</td>
+          <td>${qty}</td>
+        `;
+        tableBody.appendChild(row);
+      });
+
+      totalCountEl.textContent = totalCount;
+      localStorage.setItem('inventory', JSON.stringify(inventory));
+    }
+
+    function handleScan(code) {
+      if (!code.trim()) return;
+
+      if (!inventory[code]) {
+        inventory[code] = 0;
+      }
+      inventory[code]++;
+
+      status.textContent = `✅ Código ${code} contado! (Total: ${inventory[code]})`;
+      status.style.color = '#27ae60';
+
+      updateTable();
+
+      // Limpa o input para próxima leitura (importante para leitores que enviam Enter)
+      input.value = '';
+      input.focus();
+    }
+
+    // Captura as teclas (leitor USB envia como teclado)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const code = input.value.trim();
+        if (code) {
+          handleScan(code);
+        }
+      }
+    });
+
+    // Fallback: se o leitor não der foco, captura global (teclas na página)
+    document.addEventListener('keydown', (e) => {
+      if (e.target === input) return; // já tratado acima
+
+      // Muitos leitores enviam rápido + Enter → buffer simples
+      if (e.key.length === 1 || e.key === 'Enter') {
+        if (e.key === 'Enter') {
+          if (window.scanBuffer && window.scanBuffer.length > 3) { // evita Enter solto
+            handleScan(window.scanBuffer);
+            window.scanBuffer = '';
+          }
+        } else {
+          window.scanBuffer = (window.scanBuffer || '') + e.key;
+          clearTimeout(window.scanTimer);
+          window.scanTimer = setTimeout(() => {
+            if (window.scanBuffer && window.scanBuffer.length > 3) {
+              handleScan(window.scanBuffer);
+            }
+            window.scanBuffer = '';
+          }, 100); // tempo típico de scan \~30-100ms
+        }
+      }
+    });
+
+    // Botões
+    document.getElementById('clear-btn').addEventListener('click', () => {
+      if (confirm('Limpar toda a contagem?')) {
+        inventory = {};
+        localStorage.removeItem('inventory');
+        updateTable();
+        status.textContent = 'Contagem zerada!';
+        status.style.color = '#e74c3c';
+      }
+    });
+
+    document.getElementById('export-btn').addEventListener('click', () => {
+      let csv = 'Código,Quantidade\n';
+      Object.keys(inventory).forEach(code => {
+        csv += `\( {code}, \){inventory[code]}\n`;
+      });
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `contagem_estoque_${new Date().toISOString().slice(0,10)}.csv`;
+      link.click();
+    });
+
+    // Inicializa
+    updateTable();
+    input.focus();
+  </script>
+
+</body>
+</html>
